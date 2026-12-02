@@ -193,7 +193,7 @@ Using the same names and params makes devices interchangeable. These are the one
 | `battery` | `value` (0-100) |
 | `autonomy` | `value` (seconds) |
 | `load` | `value` (%) |
-| `netspeed`, `bandwidth` | `download`, `upload`, `ping` with units, `error` |
+| `netspeed`, `bandwidth` | `download`, `upload`, `ping` (`netspeed` also `jitter`, if measured) with units, `error` |
 | `contact`, `occupancy`, `water-leak`, `tamper`, `vibration` | `value` (0/1); `vibration` is `temporary` |
 | `presence-in` | `who`, `before_someone_inside`, `region` |
 | `presence-out` | `who`, `after_someone_inside`, `region` |
