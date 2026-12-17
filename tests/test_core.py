@@ -151,6 +151,23 @@ class StoredEventsImportTest(CoreTestCase):
     self.assertEqual(system.entry_event_get_time('meter', 'temperature'), -100)
     self.assertEqual(system.entry_event_get('meter', 'humidity'), {'value': 60})
 
+class ReloadKeepsEventsTest(CoreTestCase):
+  config = { 'listen_all_events': True }
+  definitions = StoredEventsImportTest.definitions
+
+  def test_reload_keeps_received_events(self):
+    # New metadata of the entry install it again: its init event must not hide the data already received (also of retained messages, time 0)
+    receive('meter/state', {'t': 21, 'h': 55})
+    t = system.entry_event_get_time('meter', 'temperature')
+    self.assertTrue(t > 0)
+    definition = dict(self.definitions['meter@test'], caption = 'Changed')
+    definition['publish'] = { 'meter/state': dict(definition['publish']['meter/state'], events = dict(definition['publish']['meter/state']['events'], **{ 'temperature:init': { 'value:unit': 'C', 'value:precision': 1 } })) }
+    self.load({ 'meter@test': definition })
+    self.assertEqual(self.entry('meter').caption, 'Changed')
+    self.assertEqual(system.entry_event_get('meter', 'temperature'), {'value': 21, 'value:unit': 'C', 'value:precision': 1})
+    self.assertEqual(system.entry_event_get_time('meter', 'temperature'), t)
+    self.assertEqual(system.entry_event_get('meter', 'humidity'), {'value': 55})
+
 class ListenersOnReloadTest(CoreTestCase):
   config = { 'listen_all_events': True }
   definitions = { 'dev@test': DEVICE, 'listener@test': { 'item': 'listener' } }

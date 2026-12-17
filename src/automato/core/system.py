@@ -1505,6 +1505,14 @@ def __entry_event_publish_store(entry, eventname, keys_index, data, time, event_
     logging.warning("Generated an event not declared by the entry, added now to the declaration. Entry: {entry}, event: {eventname}".format(entry = entry.id, eventname = eventname))
   
   with events_published_lock:
+    # An init event (an entry installed again, for example by new metadata) doesn't replace received data: it only adds its missing params
+    if time == -1 and eventname in events_published and entry.id in events_published[eventname] and keys_index in events_published[eventname][entry.id] and events_published[eventname][entry.id][keys_index]['time'] != -1:
+      prev = events_published[eventname][entry.id][keys_index]
+      for k in data['params']:
+        if k not in prev['params']:
+          prev['params'][k] = data['params'][k]
+      return prev
+
     # Extract changed params (from previous event detected)
     if eventname in events_published and entry.id in events_published[eventname] and keys_index in events_published[eventname][entry.id]:
       for k in data['params']:

@@ -8,7 +8,7 @@ MAJOR.MINOR is shared with automato-core-js (src/automato/core/version.js): the 
 PATCH is per implementation: fixes and internal changes of this core only.
 """
 
-VERSION = '1.0.2'
+VERSION = '1.0.3'
 
 def api_level(version = VERSION):
   """
