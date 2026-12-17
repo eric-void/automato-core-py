@@ -25,6 +25,9 @@ ENTRY_DEFINITION_EXPORTABLE = {
     'notify_if': True,
     "events": True,
     "topic_match_priority": True,
+    # How often the topic is published: clients show the entry as old after a while (widgets "stale_after")
+    'run_interval': True,
+    'check_interval': True,
   },
   'subscribe': {
     'description': True,

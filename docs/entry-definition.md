@@ -111,7 +111,7 @@ A message is assigned to **one** publish rule and **one** subscribe rule per ent
 
 A rule with no `description` and no `type` is **internal**: it is used to recognize messages, but clients may hide it.
 
-The node adds local keys to publish rules: `handler`, `script`, `run_interval`, `run_cron`, `run_throttle`, `run_on`, `check_interval`.
+The node adds local keys to publish rules: `handler`, `script`, `run_interval`, `run_cron`, `run_throttle`, `run_on`, `check_interval`. `run_interval` and `check_interval` are exported too (from core 1.1): clients use them to show an entry as old when it has not published for a while.
 
 ## Subscribe rules
 

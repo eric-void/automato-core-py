@@ -52,6 +52,13 @@ class EntryDefinitionsTest(CoreTestCase):
     self.assertIn('events', d['publish']['dev/state'])
     self.assertNotIn('device', d)
 
+  def test_exported_definition_has_publish_intervals(self):
+    # Clients use them to show an entry as old
+    self.load({ 'timed@test': { 'item': 'timed', 'publish': { 'timed/state': { 'type': 'object', 'run_interval': '12h', 'check_interval': 60, 'handler': 'x' } } } })
+    d = system.entries_definition_exportable()['timed@test']['publish']['timed/state']
+    self.assertEqual((d['run_interval'], d['check_interval']), ('12h', 60))
+    self.assertNotIn('handler', d)
+
 class MessagesTest(CoreTestCase):
   definitions = { 'dev@test': DEVICE }
 
