@@ -2125,7 +2125,7 @@ def events_import(data, import_mode = 0, invoke_mode = 2):
   global events_published, events_published_lock
   
   """
-  @param import_mode = -1 only import events not present, or with time = -1, and set the time as -time [used to import stored events]
+  @param import_mode = -1 only import events not present, or with time = -1 (replaced also by events already stored, time < -1), and set the time as -time [used to import stored events]
   @param import_mode = 0 only import events not present, or with time = -1|0
   @param import_mode = 1 ... also events with time >= than the one in memory
   @param import_mode = 2 ... also all events with time > 0
@@ -2147,7 +2147,7 @@ def events_import(data, import_mode = 0, invoke_mode = 2):
           if not entry_id in events_published[eventname]:
             events_published[eventname][entry_id] = {}
           prevdata = events_published[eventname][entry_id][keys_index] if keys_index in events_published[eventname][entry_id] else None
-          go = import_mode == 3 or (not prevdata) or (prevdata['time'] == -1 and eventdata['time'] > 0)
+          go = import_mode == 3 or (not prevdata) or (prevdata['time'] == -1 and (eventdata['time'] > 0 or (import_mode == -1 and eventdata['time'] < -1)))
           if (not go) and import_mode == 0:
             go = prevdata['time'] <= 0 and eventdata['time'] > 0
           if (not go) and import_mode == 1:

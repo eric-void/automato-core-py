@@ -126,6 +126,31 @@ class EventsTest(CoreTestCase):
     receive('dev/state', {'port': '0', 'value': 1})
     self.assertEqual(seen, [1])
 
+class StoredEventsImportTest(CoreTestCase):
+  definitions = { 'meter@test': {
+    'device': 'meter',
+    'publish': {
+      'meter/state': {
+        'type': 'object',
+        'events': {
+          'temperature': "js:({ value: payload['t'] })",
+          'temperature:init': { 'value:unit': 'C' },
+          'humidity': "js:({ value: payload['h'] })",
+        },
+      },
+    },
+  } }
+
+  def test_stored_events_replace_init_event_also_if_already_stored(self):
+    self.assertEqual(system.entry_event_get_time('meter', 'temperature'), -1)
+    system.events_import({ 'meter@test': {
+      'temperature': { '{}': { 'name': 'temperature', 'time': -100, 'params': { 'value': 20 }, 'changed_params': {}, 'keys': {} } },
+      'humidity': { '{}': { 'name': 'humidity', 'time': -100, 'params': { 'value': 60 }, 'changed_params': {}, 'keys': {} } },
+    } }, -1)
+    self.assertEqual(system.entry_event_get('meter', 'temperature'), {'value': 20})
+    self.assertEqual(system.entry_event_get_time('meter', 'temperature'), -100)
+    self.assertEqual(system.entry_event_get('meter', 'humidity'), {'value': 60})
+
 class ListenersOnReloadTest(CoreTestCase):
   config = { 'listen_all_events': True }
   definitions = { 'dev@test': DEVICE, 'listener@test': { 'item': 'listener' } }
