@@ -70,8 +70,11 @@ def notification_build(published_message):
         if 'notify_next_level' in ldef['notify_if'][expr]:
           set_notifications_topic_next_level = ldef['notify_if'][expr]['notify_next_level']
 
+  # A "notify_level" set by a matching notify_if wins over the "notify_change_level" of the definition (the more specific rule wins):
+  # in that case notify_change_level / notify_change_duration are used only if the notify_if sets them too
+  skip = ['notify_change_level', 'notify_change_duration'] if 'notify_level' in defaults and 'notify_change_level' not in defaults else []
   for k in ['notify', 'notify_level', 'notify_handler', 'notify_change_level', 'notify_change_duration', 'payload']:
-    if k in ldef and k not in defaults:
+    if k in ldef and k not in defaults and k not in skip:
       defaults[k] = ldef[k]
   
   string = None

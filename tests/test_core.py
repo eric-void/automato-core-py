@@ -230,5 +230,50 @@ class SubscribeResponseTest(CoreTestCase):
     self.assertTrue(system.subscribe_response(self.entry('caller'), message, id = 'x'))
     self.assertFalse(system.subscribe_response(self.entry('caller'), message, id = 'x'))
 
+class NotificationLevelsTest(CoreTestCase):
+  """
+  notify_level / notify_change_level / notify_if / notify_next_level: the level of a matching notify_if wins over the notify_change_level of the definition
+  """
+  definitions = {
+    'alarm@test': {
+      'notify_change_level': 'info', # Entry level, copied to every topic rule
+      'publish': {
+        'alarm/status': {
+          'type': 'object',
+          'notify': 'State: {payload[state]}',
+          'notify_level': 'debug',
+          'notify_if': { "js:payload['state'] == 'fired'": { 'notify_level': 'critical' } },
+        },
+        'alarm/both': {
+          'type': 'object',
+          'notify': 'State: {payload[state]}',
+          'notify_level': 'debug',
+          'notify_change_level': 'info',
+          'notify_if': { "js:payload['state'] == 'fired'": { 'notify_level': 'warn', 'notify_change_level': 'critical' } },
+        },
+        'alarm/next': {
+          'type': 'object',
+          'notify': 'State: {payload[state]}',
+          'notify_level': 'debug',
+          'notify_change_level': 'info',
+          'notify_if': { "js:payload['state'] == 'fired'": { 'notify_next_level': 'warn' } },
+        },
+      },
+    },
+  }
+
+  def levels(self, topic, states):
+    return [system.Message(topic, {'state': s}).firstPublishedMessage().notificationLevelString() for s in states]
+
+  def test_notify_if_level_wins_over_change_level(self):
+    self.assertEqual(self.levels('alarm/status', ['armed', 'armed', 'disarmed', 'fired', 'fired', 'disarmed']), ['debug', 'debug', 'info', 'critical', 'critical', 'info'])
+
+  def test_notify_if_with_change_level(self):
+    self.assertEqual(self.levels('alarm/both', ['armed', 'fired', 'fired', 'disarmed']), ['debug', 'critical', 'warn', 'info'])
+
+  def test_notify_if_without_level_keeps_change_level(self):
+    # The notify_if sets only notify_next_level: the change level of the definition is used, then the next message has the "next" level
+    self.assertEqual(self.levels('alarm/next', ['armed', 'fired', 'fired', 'armed', 'armed']), ['debug', 'info', 'warn', 'warn', 'debug'])
+
 if __name__ == '__main__':
   unittest.main()

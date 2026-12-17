@@ -25,7 +25,7 @@ They can be set on a publish rule, or at the top level of the definition as defa
 | `notify_handler` | A `js:`/`jsf:` expression returning the text, with `topic`, `payload` and `matches`. Used instead of `notify` when it returns a value |
 | `notify_level` | Level of the notification, default `info` |
 | `notify_type` | A category of the notification (free text, used to filter) |
-| `notify_change_level` | Level to use when the text differs from the previous one of the same topic |
+| `notify_change_level` | Level to use when the text differs from the previous one of the same topic (not when a matching `notify_if` sets `notify_level` alone, see [Level precedence](#level-precedence)) |
 | `notify_change_duration` | A duration: after a change, `notify_change_level` is not used again until this time has passed |
 | `notify_if` | Overrides for some payloads (below) |
 
@@ -64,6 +64,25 @@ Formatters, inside the brackets of an object field:
 ```
 
 `notify_next_level` sets the level of the **next** notification of the same topic: here, the message that says the device is back online is shown with `info` level even if the default is `debug`.
+
+### Level precedence
+
+The level of a notification is chosen in this order, the first that applies wins:
+
+1. `notify_next_level` set by a matching `notify_if` of the **previous** notification of the same topic.
+2. `notify_change_level`, if the text differs from the previous one (and `notify_change_duration` has passed). The more specific rule wins: when a matching `notify_if` sets `notify_level` but not `notify_change_level`, the `notify_change_level` (and `notify_change_duration`) of the rule or of the top level of the definition is **not** used.
+3. `notify_level`: of the matching `notify_if`, else of the rule, else of the top level of the definition.
+4. `info`.
+
+```json
+"notify_level": "debug",
+"notify_change_level": "info",
+"notify_if": {
+  "js:payload['state'] == 'fired'": { "notify_level": "critical" }
+}
+```
+
+Here a change of state is `info`, but `fired` is always `critical`, also when it is a change. To use a different level for a change in that case too, set `notify_change_level` in the `notify_if` as well: with `{ "notify_level": "warn", "notify_change_level": "critical" }` the first `fired` is `critical`, the repeated ones `warn`. A `notify_if` that does not set `notify_level` (for example one that sets only `notify` or `notify_next_level`) leaves the `notify_change_level` of the definition in effect.
 
 ## Where notifications go
 
