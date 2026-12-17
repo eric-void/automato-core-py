@@ -19,6 +19,7 @@ Events/actions:
   if connection is based on net sniffing, ip_address is ALWAY set with ipv4 address, or None if no address is detected. During disconnection (value = 0), ip_address is always NONE (prev_ip_address could contain the ip address before the disconnection)
 - alive: { value: boolean(1|0) }: entry is connected and sending messages @see modules/health, if 0 entry is not connected or not sending any message for a long time @see modules/health
 - failure: { value: boolean, [reason: ""] }
+- reachable: { value: boolean(1|0), [changed: bool], [glitch: bool], [quiet: bool], [failures: int], [duration: seconds], [latency_ms: int], [error: string] }: the device answers to frequent active checks (@see node module net_probe). Not to be confused with "connected" (presence on the network)
 
 - output: { value: 'X', [intensity: X], [timer_to: timestamp] } // NOTA: value in genere è un "int" (0,1), ma potrebbe anche essere una stringa per i multi-value (per ora solo ipotizzati)
 - ACTION: output-set: { value: 'X', [timer_to: seconds|timestamp] } 

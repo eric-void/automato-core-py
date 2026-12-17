@@ -184,6 +184,7 @@ Using the same names and params makes devices interchangeable. These are the one
 | `connected` | `value` (0/1), `temporary`, `ip_address`, `mac_address`, `was_connected`, `method`, `prev_ip_address` |
 | `alive` | `value`: the entry is connected and sending messages (see the health module) |
 | `failure` | `value`, `reason` |
+| `reachable` | `value` (0/1): the device answers to frequent active checks (node module `net_probe`), with `changed`, `glitch`, `quiet`, `failures`, `duration`, `latency_ms`, `error` |
 | `clock` | `value`: a timestamp (the device time, or a time it reports) |
 | `temperature` | `value`, `unit` (`°C`) |
 | `humidity` | `value` (%) |
