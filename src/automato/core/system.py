@@ -544,6 +544,9 @@ def entry_unload(entry_ids, call_on_entries_change = True):
 
       remove_event_listener_by_reference_entry(entry_id)
       _entry_remove_from_index(all_entries[entry_id])
+      with events_groups_lock:
+        for egkey in [k for k in events_groups if k.startswith(entry_id + '.')]:
+          del events_groups[egkey]
       
       del all_entries[entry_id]
       del all_entries_signatures[entry_id]
@@ -894,7 +897,8 @@ def topic_matches(rule, topic, payload = None):
       except:
         logging.exception("SYSTEM> Regexp error in message rule: {rule}".format(rule = rule))
     if result['topic_matches']:
-      result['use_payload'] = False
+      # With no payload the filter is not evaluated, but the result still depends on it (topic_cache_find must not use it for messages with a payload)
+      result['use_payload'] = payload is None and bool(m['payload_simple_filter'] or m['payload_regex_filter'] or m['js_filter'])
       result['matched'] = True
       if payload is not None:
         if m['payload_simple_filter']:
@@ -970,6 +974,10 @@ def topic_cache_reset():
   with index_topic_cache_lock:
     index_topic_cache = { 'hits': 0, 'miss': 0, 'data': { } }
 
+def _topic_cache_payload_key(topic, payload):
+  # A missing payload is not the same of a payload with the text "None"
+  return topic + ("[" + message_payload_serialize(payload) + "]" if payload is not None else "[]null")
+
 def topic_cache_find(index, cache_key, topic, payload = None):
   """
   @param index is { topic:  { 'definition': { ... merged definition from all TOPIC published by entries ... }, 'entries': [ ... entry ids ... ]};
@@ -994,7 +1002,7 @@ def topic_cache_find(index, cache_key, topic, payload = None):
         index_topic_cache['hits'] += 1
         return index_topic_cache['data'][cache_key][topic]['result']
       else:
-        topic_and_payload = topic + "[" + message_payload_serialize(payload) + "]"
+        topic_and_payload = _topic_cache_payload_key(topic, payload)
         if topic_and_payload in index_topic_cache['data'][cache_key]:
           index_topic_cache['data'][cache_key][topic]['used'] = time()
           index_topic_cache['data'][cache_key][topic_and_payload]['used'] = time()
@@ -1004,10 +1012,11 @@ def topic_cache_find(index, cache_key, topic, payload = None):
     index_topic_cache['miss'] += 1
     res = { 'used': time(), 'result': [] }
     use_payload = False
-    for itopic in index:
+    # Other threads can load/unload entries in the meantime
+    for itopic, itopic_data in list(index.items()):
       m = topic_matches(itopic, topic, payload)
       if m['matched']:
-        res['result'].append((itopic, index[itopic], m['topic_matches']))
+        res['result'].append((itopic, itopic_data, m['topic_matches']))
       if m['use_payload']:
         use_payload = True
     if not use_payload:
@@ -1015,7 +1024,7 @@ def topic_cache_find(index, cache_key, topic, payload = None):
     else:
       index_topic_cache['data'][cache_key][topic] = { 'use_payload': True, 'used': time() }
       if topic_and_payload is None:
-        topic_and_payload = topic + "[" + message_payload_serialize(payload) + "]"
+        topic_and_payload = _topic_cache_payload_key(topic, payload)
       index_topic_cache['data'][cache_key][topic_and_payload] = res
 
     return res['result']
@@ -1433,7 +1442,10 @@ def _on_mqtt_message_process(m, topic, timems):
   global handler_on_message
   if handler_on_message:
     for h in handler_on_message:
-      h(m.copy())
+      try:
+        h(m.copy())
+      except Exception:
+        logging.exception("SYSTEM> Error in message handler, for topic {topic}".format(topic = topic))
   _stats_end('on_mqtt_message.handlers', _s)
   if _stats_detailed:
     _stats_end('on_mqtt_message(' + str(topic) + ').handlers', _s)
@@ -1581,14 +1593,21 @@ def _entry_event_invoke_listeners(entry, eventdata, caller, published_message = 
         for listener, condition, reference_entry_id in events_listeners[eventname][entry_ref]:
           if listener:
             _s = _stats_start()
-            if condition is None or _entry_event_params_match_condition(eventdata, condition):
-              #logging.debug("_entry_event_invoke_listeners_GO")
-              listener(entry, eventname, utils.data_copy(eventdata), caller, published_message)
+            try:
+              if condition is None or _entry_event_params_match_condition(eventdata, condition):
+                #logging.debug("_entry_event_invoke_listeners_GO")
+                listener(entry, eventname, utils.data_copy(eventdata), caller, published_message)
+            except Exception:
+              # An error in a listener must not stop the others
+              logging.exception("SYSTEM> Error in listener of event {entry}.{eventname}, registered by {reference}".format(entry = entry.id, eventname = eventname, reference = reference_entry_id))
             _stats_end('event_listener(' + str(reference_entry_id) + ':' + eventname + ('|' + condition if condition else '') + ')', _s)
             
   if handler_on_all_events:
     for h in handler_on_all_events:
-      h(entry, eventname, utils.data_copy(eventdata), caller, published_message)
+      try:
+        h(entry, eventname, utils.data_copy(eventdata), caller, published_message)
+      except Exception:
+        logging.exception("SYSTEM> Error in handler of all events, for event {entry}.{eventname}".format(entry = entry.id, eventname = eventname))
 
 def _entry_event_params_match_condition(eventdata, condition):
   """
@@ -1741,10 +1760,13 @@ def _subscribed_response_on_message(message):
           x['called'] = True
   with subscribed_response_lock:
     for x in subscribed_response:
-      if [l for l in x['listeners'] if l['expiry'] + delay <= now or l['count'] <= 0]:
+      if [l for l in x['listeners'] if l['expiry'] + delay <= now or (l['count'] > 0 and l['count'] >= l['max_count'])]:
         x['listeners'] = [l for l in x['listeners'] if l['expiry'] + delay > now and (l['count'] == 0 or l['count'] < l['max_count'])]
   for x, final in callbacks:
-    x['callback'](x['entry'], x['id'], message, final, x['message'])
+    try:
+      x['callback'](x['entry'], x['id'], message, final, x['message'])
+    except Exception:
+      logging.exception("SYSTEM> Error in response callback for entry #{id}".format(id = x['entry'].id if x['entry'] else '?'))
 
 def _subscription_timer_thread():
   """
@@ -1793,6 +1815,8 @@ def events_groups_push(egkey, entry, data, event_keys, keys_index):
   global events_groups, events_groups_lock
   eventdata = None
   with events_groups_lock:
+    if egkey not in events_groups: # Entry unloaded in the meantime
+      return
     if keys_index in events_groups[egkey]['data'] and data['time'] - events_groups[egkey]['data'][keys_index]['time'] >= events_groups[egkey]['group_time']:
       eventdata = _entry_event_publish_internal(entry, data['name'], events_groups[egkey]['data'][keys_index]['data']['params'], events_groups[egkey]['data'][keys_index]['data']['time'], events_groups[egkey]['data'][keys_index]['data'], event_keys, keys_index)
       del events_groups[egkey]['data'][keys_index]
@@ -2054,7 +2078,7 @@ def entry_do_action(entry_or_id, action, params = {}, init = None, if_event_not_
       actiondef = entry.definition['subscribe'][topic]['actions'][action]
       if isinstance(actiondef, str):
         actiondef = { 'payload': actiondef }
-      if actiondef['payload']:
+      if 'payload' in actiondef and actiondef['payload']:
         if 'init' in actiondef and actiondef['init']:
           exec_context = scripting_js.script_exec(actiondef['init'], exec_context)
         if init:
@@ -2089,6 +2113,12 @@ def event_get(eventref, timeout = None, keys = None, temporary = False):
 def event_get_time(eventref, timeout = None, temporary = False):
   return event_get(eventref, timeout = timeout, keys = ['_time'], temporary = temporary)
 
+def _event_time_order(t):
+  """
+  To compare event times from the oldest to the most recent: init events (-1), stored events (-X, X is the original time), retained messages (0), received events (> 0)
+  """
+  return (0, 0) if t == -1 else ((1, - t) if t < 0 else (2, t))
+
 def entry_event_get(entry_or_id, eventname, condition = None, keys = None, timeout = None, temporary = False):
   """
   WARN: You can do an "entry_event_get" only of listened events (referenced in "on" or "events_listen" entry definitions)
@@ -2106,7 +2136,7 @@ def entry_event_get(entry_or_id, eventname, condition = None, keys = None, timeo
         t = entry_event_keys_index_is_temporary(keys_index)
         if (t and temporary) or (not t and not temporary):
           e = events_published[eventname][entry_id][keys_index]
-          if (timeout is None or time() - e['time'] <= utils.read_duration(timeout)) and (condition is None or _entry_event_params_match_condition(e, condition)) and (not match or e['time'] > match['time']):
+          if (timeout is None or time() - e['time'] <= utils.read_duration(timeout)) and (condition is None or _entry_event_params_match_condition(e, condition)) and (not match or _event_time_order(e['time']) > _event_time_order(match['time'])):
             match = e;
   if match:
     ret = (match['params'], ) if keys is None else tuple(match['time'] if k == '_time' else (match['params'][k] if k in match['params'] else None) for k in keys)

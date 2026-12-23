@@ -37,7 +37,7 @@ mqtt_communication_recent_delay_timems = 0
 mqtt_subscribe_pause_on_topic = None
 
 def init(lsettings = None):
-  global settings, connected, connected_since, client, cache, disconnect_queue, mqtt_communication_queue, mqtt_communication_thread
+  global settings, connected, connected_since, client, cache, disconnect_queue, destroyed, mqtt_communication_queue, mqtt_communication_thread, mqtt_communication_recent_delay, mqtt_communication_recent_delay_timems
   settings = {
     'client_id': 'device',
     'client_id_random_postfix': True,
@@ -59,8 +59,10 @@ def init(lsettings = None):
   disconnect_queue = []
   destroyed = False
 
+  mqtt_communication_recent_delay = 0
+  mqtt_communication_recent_delay_timems = 0
   mqtt_communication_queue = queue.Queue()
-  mqtt_communication_thread = threading.Thread(target = _mqtt_communication_thread, daemon = True)
+  mqtt_communication_thread = threading.Thread(target = _mqtt_communication_thread, args = (mqtt_communication_queue, ), daemon = True)
   mqtt_communication_thread.start()
 
   if lsettings:
@@ -71,6 +73,9 @@ def destroy():
   if connected:
     disconnect()
   destroyed = True
+  if mqtt_communication_queue is not None:
+    # Wakes up the thread, so it can end
+    mqtt_communication_queue.put(None)
 
 def config(lsettings):
   global settings
@@ -128,9 +133,10 @@ def _onConnect(client, userdata, flags, reason_code, properties = None):
     settings['_connect_callback'](connected)
   if disconnect_queue:
     logging.debug("there is something to publish in the queue")
-    for q in disconnect_queue:
-      publish(q[0], q[1], q[2], q[3])
+    todo = disconnect_queue
     disconnect_queue = []
+    for q in todo:
+      publish(q[0], q[1], q[2], q[3])
 
 # paho-mqtt 2.x: (client, userdata, disconnect_flags, reason_code, properties), 1.x: (client, userdata, rc)
 def _onDisconnect(client, userdata, *args):
@@ -166,57 +172,71 @@ def queueTimems():
   except:
     return 0
 
-def _mqtt_communication_thread():
-  global connected_since, destroyed, settings, mqtt_communication_queue, mqtt_subscribe_pause_on_topic, cache, mqtt_communication_recent_delay, mqtt_communication_recent_delay_timems
-  #logging.debug("THREAD IN")
-  while not destroyed:
-    #logging.debug("THREAD .")
-    d = mqtt_communication_queue.get()
-    timems = system.timems()
-    #logging.debug("QUEUE GOT: " + str(d))
-    delay = timems - d['timems']
-    # Ignoring first 300 seconds from mqtt connections for warnings: i can receive a lot of retained messages, a slowdown is normal!
-    if system.time() > connected_since + 300 and delay > settings['warning_slow_queue_ms']:
-      logging.warning("Slow mqtt_communication_queue, last message fetched in {ms} ms: {msg}".format(ms = delay, msg = d))
-    if mqtt_communication_recent_delay > 0 and mqtt_communication_recent_delay_timems < timems - 60000:
-      mqtt_communication_recent_delay = mqtt_communication_recent_delay / pow(2, (timems - mqtt_communication_recent_delay_timems) / 1000) if timems - mqtt_communication_recent_delay_timems < 3600000 else 0
-      if mqtt_communication_recent_delay < 1000:
-        mqtt_communication_recent_delay = 0
-      mqtt_communication_recent_delay_timems = timems if mqtt_communication_recent_delay > 0 else 0
-    if delay > mqtt_communication_recent_delay:
-      mqtt_communication_recent_delay = delay
-      mqtt_communication_recent_delay_timems = timems
+def _mqtt_communication_thread(communication_queue):
+  # The thread works only on the queue it was created with: after a destroy() and a new init() there is a new queue, with its own thread
+  while not destroyed and communication_queue is mqtt_communication_queue:
+    d = communication_queue.get()
+    if d is None:
+      continue
+    try:
+      _mqtt_communication_process(d)
+    except Exception:
+      # This thread must never die: without it no message is processed
+      logging.exception('error in mqtt communication thread')
 
-    if d['type'] == 'publish':
-      _mqtt_communication_publish(d['topic'], d['payload'], d['qos'], d['retain'])
+def _mqtt_communication_delay_update(delay, timems):
+  """
+  Updates the recent delay (see queueDelay()) with the delay of the last item of the queue
+  """
+  global mqtt_communication_recent_delay, mqtt_communication_recent_delay_timems
+  if mqtt_communication_recent_delay > 0 and mqtt_communication_recent_delay_timems < timems - 60000:
+    # Halved for every second elapsed. The exponent is negative: a long time without messages gives 0, a positive one would overflow (after 1024 seconds)
+    mqtt_communication_recent_delay = mqtt_communication_recent_delay * pow(2.0, - (timems - mqtt_communication_recent_delay_timems) / 1000)
+    if mqtt_communication_recent_delay < 1000:
+      mqtt_communication_recent_delay = 0
+    mqtt_communication_recent_delay_timems = timems if mqtt_communication_recent_delay > 0 else 0
+  if delay > mqtt_communication_recent_delay:
+    mqtt_communication_recent_delay = delay
+    mqtt_communication_recent_delay_timems = timems
 
-    elif d['type'] == 'subscribe':
-      try:
-        decoded = _decodePayload(d['payload'])
-        message_logger = logging.getLogger(settings["message-logger"])
-        if message_logger.isEnabledFor(logging.INFO):
-          message_logger.info('received message{retained} {topic} = {payload}{delay}'.format(topic = d['topic'], payload = d['payload'], retained = ' (retained)' if d['retain'] else '', delay = ' (' + str(delay) + 'ms delay, size: ' + str(mqtt_communication_queue.qsize()) + ')' if delay > 0 else ''))
-        if "cache" in settings and settings['cache']:
-          cache[d['topic']] = decoded
-        if "subscribe" in settings:
-          done = False
-          for v in settings["subscribe"]:
-            if v != "[all]" and v != "[else]" and callable(settings["subscribe"][v]):
-              is_regex = v.startswith("/") and v.endswith("/")
-              matches = _topicMatchesToList(re.search(v[1:-1], d['topic'])) if is_regex else []
-              if (not is_regex and topicMatchesMQTT(v, d['topic'])) or (is_regex and matches):
-                settings["subscribe"][v](d['topic'], d['payload'], utils.data_copy(decoded), d['qos'], d['retain'], matches, d['timems'])
-                done = True
-          if not done and "[else]" in settings["subscribe"]:
-            settings["subscribe"]["[else]"](d['topic'], d['payload'], utils.data_copy(decoded), d['qos'], d['retain'], None, d['timems'])
-          if "[all]" in settings["subscribe"]:
-            settings["subscribe"]["[all]"](d['topic'], d['payload'], utils.data_copy(decoded), d['qos'], d['retain'], None, d['timems'])
-      except:
-        logging.exception('error in message handling')
-      if mqtt_subscribe_pause_on_topic and d['topic'] == mqtt_subscribe_pause_on_topic:
-        while mqtt_subscribe_pause_on_topic and d['topic'] == mqtt_subscribe_pause_on_topic:
-          system.sleep(.1)
+def _mqtt_communication_process(d):
+  timems = system.timems()
+  delay = timems - d['timems']
+  # Ignoring first 300 seconds from mqtt connections for warnings: i can receive a lot of retained messages, a slowdown is normal!
+  if system.time() > connected_since + 300 and delay > settings['warning_slow_queue_ms']:
+    logging.warning("Slow mqtt_communication_queue, last message fetched in {ms} ms: {msg}".format(ms = delay, msg = d))
+  _mqtt_communication_delay_update(delay, timems)
+
+  if d['type'] == 'publish':
+    _mqtt_communication_publish(d['topic'], d['payload'], d['qos'], d['retain'])
+
+  elif d['type'] == 'subscribe':
+    try:
+      decoded = _decodePayload(d['payload'])
+      message_logger = logging.getLogger(settings["message-logger"])
+      if message_logger.isEnabledFor(logging.INFO):
+        message_logger.info('received message{retained} {topic} = {payload}{delay}'.format(topic = d['topic'], payload = d['payload'], retained = ' (retained)' if d['retain'] else '', delay = ' (' + str(delay) + 'ms delay, size: ' + str(mqtt_communication_queue.qsize()) + ')' if delay > 0 else ''))
+      if "cache" in settings and settings['cache']:
+        cache[d['topic']] = decoded
+      if "subscribe" in settings:
+        done = False
+        for v in settings["subscribe"]:
+          if v != "[all]" and v != "[else]" and callable(settings["subscribe"][v]):
+            is_regex = v.startswith("/") and v.endswith("/")
+            matches = _topicMatchesToList(re.search(v[1:-1], d['topic'])) if is_regex else []
+            if (not is_regex and topicMatchesMQTT(v, d['topic'])) or (is_regex and matches):
+              settings["subscribe"][v](d['topic'], d['payload'], utils.data_copy(decoded), d['qos'], d['retain'], matches, d['timems'])
+              done = True
+        if not done and "[else]" in settings["subscribe"]:
+          settings["subscribe"]["[else]"](d['topic'], d['payload'], utils.data_copy(decoded), d['qos'], d['retain'], None, d['timems'])
+        if "[all]" in settings["subscribe"]:
+          settings["subscribe"]["[all]"](d['topic'], d['payload'], utils.data_copy(decoded), d['qos'], d['retain'], None, d['timems'])
+    except:
+      logging.exception('error in message handling')
+    if mqtt_subscribe_pause_on_topic and d['topic'] == mqtt_subscribe_pause_on_topic:
+      while mqtt_subscribe_pause_on_topic and d['topic'] == mqtt_subscribe_pause_on_topic:
         system.sleep(.1)
+      system.sleep(.1)
 
 def _mqtt_communication_publish(topic, payload, qos, retain):
   logging.debug("publishing on broker %s (qos = %s, retain = %s)", topic, qos, retain)
@@ -315,6 +335,10 @@ def publish(topic, payload, qos = 0, retain = False):
   global connected, client, settings, disconnect_queue
   if not isinstance(payload, str) and payload != None:
     payload = utils.json_export(payload)
+    if payload is None:
+      # The error is already logged. An empty payload must not be published: with retain it would delete the message on the broker
+      logging.error("message not published, invalid payload for {topic}".format(topic = topic))
+      return
   if (connected == 0):
     if settings['publish_before_connection_policy'] == 'connect':
       logging.debug("connecting broker and publishing {topic} (qos = {qos}, retain = {retain})".format(topic = topic, qos = qos, retain = retain))

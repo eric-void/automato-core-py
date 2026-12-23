@@ -219,7 +219,8 @@ def _script_exec_js(code, context = {}, do_eval = True, do_eval_function = False
   
   _s = system._stats_start()
   try:
-    keyhash = utils.md5_hexdigest(code)
+    # The same code is compiled in different ways, depending on how it's used
+    keyhash = ('f:' if do_eval and do_eval_function else ('e:' if do_eval else 'x:')) + utils.md5_hexdigest(code)
     if keyhash in script_js_compiled:
       script_js_compiled_hits += 1
     else:
@@ -237,7 +238,8 @@ def _script_exec_js(code, context = {}, do_eval = True, do_eval_function = False
         if not do_eval_function:
           code = 'PyJsEvalResult = ' + code
         else:
-          code = 'PyJsEvalResult = function() {' + code + '}()'
+          # Newline before "}": a snippet can end with a // comment
+          code = 'PyJsEvalResult = function() {' + code + '\n}()'
 
       code = js2py.translators.translate_js(code, '', use_compilation_plan=js2py_use_compilation_plan)
       

@@ -162,16 +162,27 @@ def json_export(v):
   try:
     return json.dumps(v, allow_nan = False)
   except ValueError as e:
-    if str(e) == 'Out of range float values are not JSON compliant' or str(e) == 'Out of range float values are not JSON compliant: nan':
-      logging.warning("utils.json_export> trying to export a value with NaN values, converting them to null... (value: " + str(v) + ")")
-      v = nan_remove(v)
+    if str(e).startswith('Out of range float values are not JSON compliant'):
+      logging.warning("utils.json_export> trying to export a value with NaN or Infinity values, converting them to null... (value: " + str(v) + ")")
       try:
-        return json.dumps(v, allow_nan = False)
-      except ValueError as e:
+        return json.dumps(_not_finite_remove(v), allow_nan = False)
+      except (ValueError, TypeError) as e:
         logging.exception(e)
     else:
       logging.exception(e)
+  except TypeError as e:
+    logging.exception(e)
   return None
+
+def _not_finite_remove(v):
+  """
+  Copy of v with None in place of NaN, Infinity and -Infinity (like JSON.stringify in JavaScript)
+  """
+  if isinstance(v, dict):
+    return {k: _not_finite_remove(x) for k, x in v.items()}
+  if isinstance(v, (list, tuple)):
+    return [_not_finite_remove(x) for x in v]
+  return None if isinstance(v, float) and not math.isfinite(v) else v
 
 def json_import(v):
   """
