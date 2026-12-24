@@ -2,11 +2,9 @@
 # -*- coding: utf-8 -*-
 
 """
-JavaScript snippets on both engines (js2py and quickjs): an engine not installed is skipped.
-The other suites use the engine of AUTOMATO_SCRIPTING_ENGINE (default js2py): run them with AUTOMATO_SCRIPTING_ENGINE=quickjs too.
+JavaScript snippets of definitions (scripting_js).
 """
 
-import importlib
 import logging
 import math
 import threading
@@ -16,30 +14,14 @@ from automato.core import scripting_js, system
 
 from helpers import CoreTestCase
 
-def available(engine):
-  try:
-    importlib.import_module(scripting_js.ENGINES[engine])
-    return True
-  except Exception:
-    return False
-
-class EngineCases(object):
-  """
-  Cases that must give the same results on every engine
-  """
-  ENGINE = None
-
+class ScriptingTest(unittest.TestCase):
   def setUp(self):
-    if not available(self.ENGINE):
-      self.skipTest(self.ENGINE + ' not installed')
     logging.disable(logging.CRITICAL)
-    self.assertEqual(scripting_js.set_engine(self.ENGINE), self.ENGINE)
     self.exports = scripting_js.exports
     scripting_js.exports = {}
 
   def tearDown(self):
     scripting_js.exports = self.exports
-    scripting_js.set_engine()
     logging.disable(logging.NOTSET)
 
   def ev(self, code, **context):
@@ -84,10 +66,7 @@ class EngineCases(object):
     self.assertTrue(math.isnan(self.ev("js:payload['v']", payload = {'v': float('nan')})))
 
   def test_exec_changes_context(self):
-    # Js2Py returns its own objects (system passes them to script_eval as context): compare python values
-    def ex(code, context, return_context = True):
-      ret = scripting_js.script_exec(code, context, return_context)
-      return {k: scripting_js._var_to_python(v) for k, v in ret.items()}
+    ex = scripting_js.script_exec
     self.assertEqual(ex("js:params['value'] = params['value'] + 1", {'params': {'value': 1, 'port': 'a'}}), {'params': {'value': 2, 'port': 'a'}})
     self.assertEqual(ex("js: params = {value: 'orto.', timer_to: '15m'}", {'params': {}}), {'params': {'value': 'orto.', 'timer_to': '15m'}})
     self.assertEqual(ex('js:x = 1', {'params': {}}, ['params']), {'params': {}})
@@ -109,8 +88,7 @@ class EngineCases(object):
     self.assertEqual(self.ev('js:typeof now'), 'number')
 
   def test_exports(self):
-    # With Js2Py python functions receive Js2Py values: convert them, as the helpers of the core do
-    scripting_js.exports = {'k': 5, 'double': lambda x: scripting_js._var_to_python(x) * 2}
+    scripting_js.exports = {'k': 5, 'double': lambda x: x * 2}
     self.assertEqual(self.ev('js:double(k) + 1'), 11)
 
   def test_errors_return_none(self):
@@ -126,12 +104,6 @@ class EngineCases(object):
     self.assertGreater(scripting_js.script_js_compiled_hits, 0)
     self.assertGreater(len(scripting_js.script_js_compiled), 0)
 
-class Js2PyTest(EngineCases, unittest.TestCase):
-  ENGINE = 'js2py'
-
-class QuickJsTest(EngineCases, unittest.TestCase):
-  ENGINE = 'quickjs'
-
   def test_modern_syntax(self):
     self.assertEqual(self.ev('js:[1, 2].map(x => x * 2)'), [2, 4])
     self.assertEqual(self.ev('js:({ ...payload, b: 2 })', payload = {'a': 1}), {'a': 1, 'b': 2})
@@ -141,7 +113,6 @@ class QuickJsTest(EngineCases, unittest.TestCase):
     self.assertEqual(self.ev('jsf:return 1 // one'), 1)
 
   def test_helpers_get_python_values(self):
-    # With Js2Py helpers receive Js2Py strings: d() returns -1
     self.assertEqual(self.ev("js:d('5m')"), 300)
     self.assertEqual(self.ev("js:array_sum([1, 2.5])"), 3.5)
 
@@ -170,53 +141,9 @@ class QuickJsTest(EngineCases, unittest.TestCase):
     self.assertEqual(errors, [])
     self.assertEqual(len(results), 8)
 
-class EngineSelectionTest(unittest.TestCase):
-  def setUp(self):
-    logging.disable(logging.CRITICAL)
-
-  def tearDown(self):
-    scripting_js.set_engine()
-    logging.disable(logging.NOTSET)
-
-  def test_unknown_engine_uses_default(self):
-    if not available(scripting_js.DEFAULT_ENGINE):
-      self.skipTest(scripting_js.DEFAULT_ENGINE + ' not installed')
-    self.assertEqual(scripting_js.set_engine('nope'), scripting_js.DEFAULT_ENGINE)
-    self.assertEqual(scripting_js.script_eval('js:1 + 1'), 2)
-
-  def test_unavailable_engine_uses_the_other(self):
-    if not available('js2py'):
-      self.skipTest('js2py not installed')
-    engines = dict(scripting_js.ENGINES)
-    try:
-      scripting_js.ENGINES['quickjs'] = 'automato.core.nope_module'
-      self.assertEqual(scripting_js.set_engine('quickjs'), 'js2py')
-    finally:
-      scripting_js.ENGINES.clear()
-      scripting_js.ENGINES.update(engines)
-
-  def test_only_selected_engine_is_used(self):
-    for engine in scripting_js.ENGINES:
-      if available(engine):
-        scripting_js.set_engine(engine)
-        self.assertEqual(scripting_js.engine, engine)
-        self.assertIs(scripting_js._get(), importlib.import_module(scripting_js.ENGINES[engine]))
-
-class ConfigTest(CoreTestCase):
-  config = {'scripting-engine': 'quickjs'}
-
-  def setUp(self):
-    if not available('quickjs'):
-      self.skipTest('quickjs not installed')
-    super().setUp()
-
-  def tearDown(self):
-    super().tearDown()
-    scripting_js.set_engine()
-
-  def test_engine_from_config(self):
-    self.assertEqual(scripting_js.engine, 'quickjs')
-    # system._reset() exports are used by the engine
+class SystemExportsTest(CoreTestCase):
+  def test_system_exports(self):
+    # system._reset() replaces the exports dict: the engine must use the new one
     system.exports['test_export'] = 7
     self.assertEqual(scripting_js.script_eval('js:test_export * 2'), 14)
 

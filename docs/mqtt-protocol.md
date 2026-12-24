@@ -24,14 +24,14 @@ Every node publishes the definitions it knows, at start, every 30 minutes, and w
   "from_node": "home-server",
   "time": 1731400000,
   "nodes": {
-    "home-server": { "description": "...", "time": 1731400000, "versions": { "node": "1.0.0", "core": "1.0.0", "python": "3.13.1", "scripting_engine": "js2py" } },
+    "home-server": { "description": "...", "time": 1731400000, "versions": { "node": "1.0.0", "core": "1.0.0", "python": "3.13.1", "scripting_engine": "quickjs" } },
     "router": { "description": "...", "time": 1731399000 }
   },
   "entries": "eJy..."
 }
 ```
 
-In `nodes`, `time` is when the node started, and `versions` are the versions of the node, of its core, of Python and the scripting engine in use (nodes before 1.0.0 don't send them). See [Versions](#versions).
+In `nodes`, `time` is when the node started, and `versions` are the versions of the node, of its core, of Python and the scripting engine (`quickjs`; `js2py` on nodes with a core before 1.1.2) (nodes before 1.0.0 don't send them). See [Versions](#versions).
 
 `entries` maps full entry ids to their exportable definitions (see [Entry definitions](entry-definition.md)). With the default `compress: true` it is a string: the JSON, compressed with zlib and encoded in base64. Without compression it is the object itself.
 

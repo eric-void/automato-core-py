@@ -7,8 +7,10 @@
 # https://github.com/eclipse/paho.mqtt.python https://pypi.org/project/paho-mqtt/
 paho-mqtt >= 2.0
 
-# https://github.com/PiotrDabkowski/Js2Py
-Js2Py >= 0.60
+# https://github.com/genotrance/quickjs-ng https://pypi.org/project/quickjs-ng/ (scripting_js.py)
+# C extension: PyPI has wheels for Linux x86_64/i686/aarch64, Windows and macOS arm64, but not for armv7 (OpenWrt, without a compiler):
+# there, build the wheel with automato-node-py/bin/build-quickjs-wheel.sh and install it with pip --no-deps before the other requirements.
+quickjs-ng >= 0.18
 
 # https://github.com/dateutil/dateutil (utils.py; croniter also depends on it)
 python-dateutil >= 2.8

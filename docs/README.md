@@ -12,6 +12,8 @@ The core defines the model shared by every Automato component. These pages are t
 6. [MQTT protocol](mqtt-protocol.md): payloads, metadata, data and notification topics
 7. [Python API](python-api.md): using the core from Python
 
+Historical notes: [Js2Py](history/js2py.md), the scripting engine used until core 1.1.1.
+
 Other projects:
 
 - [automato-node-py documentation](https://github.com/eric-void/automato-node-py/blob/master/docs/README.md): running a node, configuration, modules
